@@ -1,22 +1,13 @@
-import { ReactiveCache } from '/imports/reactiveCache';
-import { Mongo } from 'meteor/mongo';
+// ============================================================================
+// Actions Model - Re-export from shared-models for backward compatibility
+// ============================================================================
 
-const Actions = new Mongo.Collection('actions');
-
-Actions.before.insert((userId, doc) => {
-  doc.createdAt = new Date();
-  doc.modifiedAt = doc.createdAt;
-});
-
-Actions.before.update((userId, doc, fieldNames, modifier) => {
-  modifier.$set = modifier.$set || {};
-  modifier.$set.modifiedAt = new Date();
-});
-
-Actions.helpers({
-  description() {
-    return this.desc;
-  },
-});
+import { Actions } from '/imports/startup/shared-models';
 
 export default Actions;
+
+// For CommonJS compatibility
+if (typeof module !== 'undefined') {
+  module.exports = Actions;
+  module.exports.default = Actions;
+}

@@ -1,97 +1,185 @@
-/**
- * Collection helper functions replacing underscore.js utilities.
- * These are used across both client and server code.
- */
+// ============================================================================
+// Collection Helpers - Utility functions for collections
+// Replaces underscore.js functions used in Wekan
+// ============================================================================
 
-/**
- * Find the first object in an array where all key-value pairs in `props` match.
- * Replacement for _.findWhere(arr, props)
- */
-export function findWhere(arr, props) {
-  if (!arr) return undefined;
-  const keys = Object.keys(props);
-  return arr.find(item => keys.every(k => item[k] === props[k]));
+// ============================================================================
+// findWhere
+// ============================================================================
+export function findWhere(array, properties) {
+  if (!Array.isArray(array) || array.length === 0) {
+    return undefined;
+  }
+
+  const keys = Object.keys(properties);
+  if (keys.length === 0) {
+    return array[0];
+  }
+
+  for (let i = 0; i < array.length; i++) {
+    const item = array[i];
+    let matches = true;
+
+    for (const key of keys) {
+      if (item[key] !== properties[key]) {
+        matches = false;
+        break;
+      }
+    }
+
+    if (matches) {
+      return item;
+    }
+  }
+
+  return undefined;
 }
 
-/**
- * Find all objects in an array where all key-value pairs in `props` match.
- * Replacement for _.where(arr, props)
- */
-export function where(arr, props) {
-  if (!arr) return [];
-  const keys = Object.keys(props);
-  return arr.filter(item => keys.every(k => item[k] === props[k]));
-}
+// ============================================================================
+// where
+// ============================================================================
+export function where(array, properties) {
+  if (!Array.isArray(array) {
+    return [];
+  }
 
-/**
- * Deduplicate an array of objects by a property name, keeping first occurrence.
- * Replacement for _.uniq(arr, prop)
- */
-export function uniqBy(arr, prop) {
-  if (!arr) return [];
-  const seen = new Set();
-  return arr.filter(item => {
-    const val = item[prop];
-    if (seen.has(val)) return false;
-    seen.add(val);
+  const keys = Object.keys(properties);
+  if (keys.length === 0) {
+    return [...array];
+  }
+
+  return array.filter((item) => {
+    for (const key of keys) {
+      if (item[key] !== properties[key]) {
+        return false;
+      }
+    }
     return true;
-  });
-}
-
-/**
- * Group an array by a property name or function.
- * Replacement for _.groupBy(arr, keyOrFn)
- */
-export function groupBy(arr, keyOrFn) {
-  if (!arr) return {};
-  const getKey = typeof keyOrFn === 'function' ? keyOrFn : item => item[keyOrFn];
-  const result = {};
-  for (const item of arr) {
-    const key = getKey(item);
-    (result[key] || (result[key] = [])).push(item);
-  }
-  return result;
-}
-
-/**
- * Index an array by a property, mapping each key to a single item (last wins).
- * Replacement for _.indexBy(arr, prop)
- */
-export function indexBy(arr, prop) {
-  if (!arr) return {};
-  const result = {};
-  for (const item of arr) {
-    result[item[prop]] = item;
-  }
-  return result;
-}
-
-/**
- * Create a debounced version of a function.
- * Replacement for _.debounce(fn, wait)
- */
-export function debounce(fn, wait) {
-  let timer = null;
-  return function (...args) {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => {
-      timer = null;
-      fn.apply(this, args);
-    }, wait);
   };
 }
 
-/**
- * Create a function that executes at most once.
- * Replacement for _.once(fn)
- */
-export function once(fn) {
+// ============================================================================
+// uniqBy
+// ============================================================================
+export function uniqBy(array, iteratee) {
+  if (!Array.isArray(array)) {
+    return [];
+  }
+
+  const seen = new Set();
+  const result = [];
+
+  const getKey = typeof iteratee === 'function'
+    ? iteratee
+    : (item) => item[iteratee];
+
+  for (const item of array) {
+    const key = getKey(item);
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(item);
+    }
+  }
+
+  return result;
+}
+
+// ============================================================================
+// groupBy
+// ============================================================================
+export function groupBy(array, iteratee) {
+  if (!Array.isArray(array)) {
+    return {};
+  }
+
+  const result = {};
+  const getKey = typeof iteratee === 'function'
+    ? iteratee
+    : (item) => item[iteratee];
+
+  for (const item of array) {
+    const key = getKey(item);
+    if (!result[key]) {
+      result[key] = [];
+    }
+    result[key].push(item);
+  }
+
+  return result;
+}
+
+// ============================================================================
+// indexBy
+// ============================================================================
+export function indexBy(array, iteratee) {
+  if (!Array.isArray(array)) {
+    return {};
+  }
+
+  const result = {};
+  const getKey = typeof iteratee === 'function'
+    ? iteratee
+    : (item) => item[iteratee];
+
+  for (const item of array) {
+    const key = getKey(item);
+    result[key] = item;
+  }
+
+  return result;
+}
+
+// ============================================================================
+// debounce
+// ============================================================================
+export function debounce(func, wait, immediate) {
+  let timeout;
+
+  return function executedFunction(...args) {
+    const context = this;
+
+    const later = () => {
+      timeout = null;
+      if (!immediate) {
+        func.apply(context, args);
+      }
+    };
+
+    const callNow = immediate && !timeout;
+    clearTimeout(timeout);
+    timeout = setTimeout(later, wait);
+
+    if (callNow) {
+      func.apply(context, args);
+    }
+  };
+}
+
+// ============================================================================
+// once
+// ============================================================================
+export function once(func) {
   let called = false;
   let result;
-  return function (...args) {
-    if (called) return result;
-    called = true;
-    result = fn.apply(this, args);
+
+  return function(...args) {
+    if (!called) {
+      called = true;
+      result = func.apply(this, args);
+    }
     return result;
   };
 }
+
+// ============================================================================
+// Default export
+// ============================================================================
+export default {
+  findWhere,
+  where,
+  uniqBy,
+  groupBy,
+  indexBy,
+  debounce,
+  once,
+};

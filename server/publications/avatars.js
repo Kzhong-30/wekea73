@@ -1,18 +1,66 @@
-import Avatars from '../../models/avatars';
-import { ReactiveCache } from '/imports/reactiveCache';
+// ============================================================================
+// Avatars Publications
+// ============================================================================
 
-Meteor.publish('my-avatars', async function() {
-  const ret = (await ReactiveCache.getAvatars({ userId: this.userId }, {}, true)).cursor;
-  return ret;
-});
+import { Meteor } from 'meteor/meteor';
+import { Match, check } from 'meteor/check';
+import { Avatars, Users } from '/imports/startup/shared-models';
 
-Meteor.publish('avatars-for-user', async function(targetUserId) {
-  check(targetUserId, String);
-  // Allow admins to view avatars for any user
-  const currentUser = await Meteor.users.findOneAsync(this.userId);
-  if (!currentUser || !currentUser.isAdmin) {
+import { isAdmin } from '/server/lib/utils';
+
+// ============================================================================
+// User Avatar Publication
+// ============================================================================
+
+Meteor.publish('userAvatar', function (userId) {
+  check(userId, String);
+
+  const currentUserId = this.userId;
+
+  if (!currentUserId) {
     return this.ready();
   }
-  const ret = (await ReactiveCache.getAvatars({ userId: targetUserId }, {}, true)).cursor;
-  return ret;
+
+  return Avatars.find({ userId });
+});
+
+// ============================================================================
+// Multiple Avatars Publication
+// ============================================================================
+
+Meteor.publish('avatars', function (userIds) {
+  check(userIds, [String]);
+
+  const currentUserId = this.userId;
+
+  if (!currentUserId) {
+    return this.ready();
+  }
+
+  return Avatars.find({ userId: { $in: userIds } });
+});
+
+// ============================================================================
+// All Avatars for Admin Publication
+// ============================================================================
+
+Meteor.publish('allAvatars', function (options = {}) {
+  check(options, Match.Maybe(Object));
+
+  const userId = this.userId;
+
+  if (!userId || !isAdmin(userId)) {
+    return this.ready();
+  }
+
+  const { limit = 50, skip = 0 } = options;
+
+  return Avatars.find(
+    {},
+    {
+      sort: { createdAt: -1 },
+      limit,
+      skip,
+    },
+  );
 });

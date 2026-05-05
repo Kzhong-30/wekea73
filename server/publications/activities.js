@@ -1,75 +1,164 @@
-import { ReactiveCache } from '/imports/reactiveCache';
+// ============================================================================
+// Activities Publications
+// ============================================================================
 
-// We use activities fields at two different places:
-// 1. The board sidebar
-// 2. The card activity tab
-// We use this publication to paginate for these two publications.
+import { Meteor } from 'meteor/meteor';
+import { Match, check } from 'meteor/check';
+import { Activities, Boards, Cards } from '/imports/startup/shared-models';
 
-Meteor.publish('activities', async function(kind, id, limit, showActivities) {
-  check(
-    kind,
-    Match.Where(x => {
-      return ['board', 'card'].indexOf(x) !== -1;
-    }),
-  );
-  check(id, Match.Maybe(String));
-  check(limit, Number);
-  check(showActivities, Boolean);
+import { allowIsBoardMember } from '/server/lib/utils';
 
-  // Return empty cursor if id is null or undefined
-  if (!id) {
+// ============================================================================
+// Activities by Board Publication
+// ============================================================================
+
+Meteor.publish('activities', function (boardId, options = {}) {
+  check(boardId, String);
+  check(options, Match.Maybe(Object));
+
+  const userId = this.userId;
+
+  if (!userId) {
     return this.ready();
   }
 
-  if (!this.userId) {
+  const board = Boards.findOne(boardId);
+  if (!board) {
     return this.ready();
   }
 
-  // isVisibleBy() expects a user object with _id, not a raw userId string
-  const userForVisibility = { _id: this.userId };
-
-  let linkedElmtId = [id];
-  let board;
-
-  if (kind === 'board') {
-    board = await ReactiveCache.getBoard(id);
-    if (!board || !board.isVisibleBy(userForVisibility)) {
-      return this.ready();
-    }
-
-    // Get linked boards, but only those visible to the user
-    const linkedCards = await ReactiveCache.getCards({
-      "type": "cardType-linkedBoard",
-      "boardId": id
-    });
-    for (const card of linkedCards) {
-      const linkedBoard = await ReactiveCache.getBoard(card.linkedId);
-      if (linkedBoard && linkedBoard.isVisibleBy(userForVisibility)) {
-        linkedElmtId.push(card.linkedId);
-      }
-    }
-  } else if (kind === 'card') {
-    const card = await ReactiveCache.getCard(id);
-    if (!card) {
-      return this.ready();
-    }
-    board = await ReactiveCache.getBoard(card.boardId);
-    if (!board || !board.isVisibleBy(userForVisibility)) {
-      return this.ready();
-    }
+  if (!allowIsBoardMember(userId, board)) {
+    return this.ready();
   }
 
-  const selector = showActivities
-    ? { [`${kind}Id`]: { $in: linkedElmtId } }
-    : { $and: [{ activityType: 'addComment' }, { [`${kind}Id`]: { $in: linkedElmtId } }] };
+  const { limit = 100, cardId = null, activityType = null } = options;
 
-  const ret = await ReactiveCache.getActivities(selector,
+  const selector = {
+    boardId,
+  };
+
+  if (cardId) {
+    selector.cardId = cardId;
+  }
+
+  if (activityType) {
+    selector.activityType = activityType;
+  }
+
+  return Activities.find(selector, {
+    sort: { createdAt: -1 },
+    limit,
+  });
+});
+
+// ============================================================================
+// Recent Activities Publication
+// ============================================================================
+
+Meteor.publish('recentActivities', function (boardId, hours = 24) {
+  check(boardId, String);
+  check(hours, Match.Maybe(Number));
+
+  const userId = this.userId;
+
+  if (!userId) {
+    return this.ready();
+  }
+
+  const board = Boards.findOne(boardId);
+  if (!board) {
+    return this.ready();
+  }
+
+  if (!allowIsBoardMember(userId, board)) {
+    return this.ready();
+  }
+
+  const since = new Date(Date.now() - hours * 60 * 60 * 1000);
+
+  return Activities.find(
     {
-      limit,
+      boardId,
+      createdAt: { $gte: since },
+    },
+    {
       sort: { createdAt: -1 },
     },
-    true,
   );
+});
 
-  return ret;
+// ============================================================================
+// User Activities Publication
+// ============================================================================
+
+Meteor.publish('userActivities', function (userId) {
+  check(userId, String);
+
+  const currentUserId = this.userId;
+
+  if (!currentUserId) {
+    return this.ready();
+  }
+
+  // Get all boards the current user is a member of
+  const boards = Boards.find({
+    $or: [
+      { permission: 'public' },
+      {
+        members: {
+          $elemMatch: { userId: currentUserId, isActive: { $ne: false } },
+        },
+      },
+    ],
+  }).fetch();
+
+  const boardIds = boards.map((b) => b._id);
+
+  return Activities.find(
+    {
+      userId,
+      boardId: { $in: boardIds },
+    },
+    {
+      sort: { createdAt: -1 },
+      limit: 50,
+    },
+  );
+});
+
+// ============================================================================
+// Activities by Card Publication
+// ============================================================================
+
+Meteor.publish('cardActivities', function (cardId) {
+  check(cardId, String);
+
+  const userId = this.userId;
+
+  if (!userId) {
+    return this.ready();
+  }
+
+  const card = Cards.findOne(cardId);
+  if (!card) {
+    return this.ready();
+  }
+
+  const board = Boards.findOne(card.boardId);
+  if (!board) {
+    return this.ready();
+  }
+
+  if (!allowIsBoardMember(userId, board)) {
+    return this.ready();
+  }
+
+  return Activities.find(
+    {
+      cardId,
+    },
+    {
+      sort: { createdAt: -1 },
+    },
+  );
 });

@@ -1,187 +1,200 @@
-import Users from '/models/users';
-import { ReactiveCache } from '/imports/reactiveCache';
+// ============================================================================
+// Users Publications
+// ============================================================================
 
-Meteor.publish('user-miniprofile', async function (usernames) {
-  check(usernames, Array);
+import { Meteor } from 'meteor/meteor';
+import { Match, check } from 'meteor/check';
+import { Users, Boards } from '/imports/startup/shared-models';
 
-  // eslint-disable-next-line no-console
-  // console.log('usernames:', usernames);
-  const ret = await ReactiveCache.getUsers(
-    {
-      $or: [
-        { username: { $in: usernames } },
-        { importUsernames: { $in: usernames } },
-      ],
-    },
-    {
-      fields: {
-        ...Users.safeFields,
-        importUsernames: 1,
-      },
-    },
-    true,
-  );
-  return ret;
-});
+import { allowIsBoardMember, isAdmin } from '/server/lib/utils';
 
-Meteor.publish('user-admin', function () {
-  const ret = Meteor.users.find(this.userId, {
-    fields: {
-      isAdmin: 1,
-      teams: 1,
-      orgs: 1,
-      authenticationMethod: 1,
-    },
-  });
-  return ret;
-});
+// ============================================================================
+// User Data Publication (for current user)
+// ============================================================================
 
-Meteor.publish('user-authenticationMethod', async function (match) {
-  check(match, String);
-  const ret = await ReactiveCache.getUsers(
-    { $or: [{ _id: match }, { email: match }, { username: match }] },
-    {
-      fields: {
-        authenticationMethod: 1,
-        teams: 1,
-        orgs: 1,
-      },
-    },
-    true,
-  );
-  return ret;
-});
+Meteor.publish('userData', function () {
+  const userId = this.userId;
 
-// Secure user search publication for board sharing
-Meteor.publish('user-search', async function (searchTerm) {
-  check(searchTerm, String);
-
-  // Only allow logged-in users to search for other users
-  if (!this.userId) {
+  if (!userId) {
     return this.ready();
   }
 
-  // Create a regex for case-insensitive search
-  const searchRegex = new RegExp(searchTerm, 'i');
-
-  // Search for users by username, fullname, or email
-  const ret = await ReactiveCache.getUsers(
-    {
-      $or: [
-        { username: searchRegex },
-        { 'profile.fullname': searchRegex },
-        { 'emails.address': searchRegex }
-      ]
-    },
+  return Meteor.users.find(
+    { _id: userId },
     {
       fields: {
-        _id: 1,
         username: 1,
-        'profile.fullname': 1,
-        'profile.avatarUrl': 1,
-        'profile.initials': 1,
-        'emails.address': 1,
-        'emails.verified': 1,
-        authenticationMethod: 1,
+        emails: 1,
+        profile: 1,
         isAdmin: 1,
-        loginDisabled: 1,
-        teams: 1,
-        orgs: 1,
+        createdAt: 1,
+        services: 1,
       },
     },
-    true,
   );
-
-  return ret;
 });
 
-// update last connection date and last connection average time (in seconds) for a user
-// function UpdateLastConnectionDateAndLastConnectionAverageTime(lstUsers) {
-//   let lastConnectionAverageTime;
-//   lstUsers.forEach((currentUser) => {
-//     lastConnectionAverageTime =
-//       currentUser.lastConnectionAverageTimeInSecs !== undefined
-//         ? currentUser.lastConnectionAverageTimeInSecs
-//         : 0;
-//     lastConnectionAverageTime =
-//       currentUser.lastConnectionDate !== undefined
-//         ? ((new Date().getTime() - currentUser.lastConnectionDate.getTime()) /
-//             1000 +
-//             lastConnectionAverageTime) /
-//           2
-//         : 0;
+// ============================================================================
+// Board Members Publication
+// ============================================================================
 
-//     Users.update(currentUser._id, {
-//       $set: {
-//         lastConnectionDate: new Date(),
-//         lastConnectionAverageTimeInSecs: parseInt(lastConnectionAverageTime),
-//       },
-//     });
-//   });
-// }
+Meteor.publish('boardMembers', function (boardId) {
+  check(boardId, String);
 
-if (Meteor.isServer) {
+  const userId = this.userId;
 
-/* Got this error, so using this code only when metrics enabled with process.env... below
-I20221023-09:15:09.599(3)? Exception in onConnection callback: TypeError: Cannot read property 'userId' of null
-I20221023-09:15:09.601(3)?     at server/publications/users.js:106:44
-I20221023-09:15:09.601(3)?     at Array.forEach (<anonymous>)
-I20221023-09:15:09.601(3)?     at server/publications/users.js:102:46
-I20221023-09:15:09.601(3)?     at runWithEnvironment (packages/meteor.js:1347:24)
-I20221023-09:15:09.601(3)?     at packages/meteor.js:1360:14
-I20221023-09:15:09.601(3)?     at packages/ddp-server/livedata_server.js:1614:9
-I20221023-09:15:09.601(3)?     at Hook.forEach (packages/callback-hook/hook.js:110:15)
-I20221023-09:15:09.601(3)?     at Hook.each (packages/callback-hook/hook.js:122:17)
-I20221023-09:15:09.602(3)?     at Server._handleConnect (packages/ddp-server/livedata_server.js:1612:27)
-I20221023-09:15:09.602(3)?     at packages/ddp-server/livedata_server.js:1496:18
-*/
-
-  if (process.env.WEKAN_METRICS_ACCEPTED_IP_ADDRESS) {
-/*
-    Meteor.onConnection(function (connection) {
-    // console.log(
-    //   'Meteor.server.stream_server.open_sockets',
-    //   Meteor.server.stream_server.open_sockets,
-    // );
-    //console.log('connection.Id on connection...', connection.id);
-    // connection.onClose(() => {
-    //   console.log('connection.Id on close...', connection.id);
-    //   // Get all user that were connected to this socket
-    //   // And update last connection date and last connection average time (in seconds) for each user
-    //   let lstOfUserThatWasConnectedToThisSocket = ReactiveCache.getUsers({
-    //     lastconnectedSocketId: connection.id,
-    //   }, {}, true).fetch();
-    //   if (
-    //     lstOfUserThatWasConnectedToThisSocket !== undefined &&
-    //     lstOfUserThatWasConnectedToThisSocket.length > 0
-    //   ) {
-    //     console.log({ lstOfUserThatWasConnectedToThisSocket });
-    //     UpdateLastConnectionDateAndLastConnectionAverageTime(
-    //       lstOfUserThatWasConnectedToThisSocket,
-    //     );
-    //   }
-    // });
-
-    // Meteor.server.stream_server.open_sockets.forEach((socket) =>
-    //   console.log('meteor session', socket._meteorSession.userId),
-    // );
-
-    // update last connected user date (needed for one of the KPI)
-    Meteor.server.stream_server.open_sockets.forEach(
-      (socket) => {
-        if (socket?._meteorSession?.userId) {
-          Users.updateAsync(socket._meteorSession.userId, {
-            $set: {
-              lastConnectionDate: new Date(),
-            },
-          }).catch(error => {
-            if (process.env.DEBUG === 'true') {
-              console.error('Failed to update lastConnectionDate:', error);
-            }
-          });
-        }
-      });
-    });
-*/
+  if (!userId) {
+    return this.ready();
   }
-}
+
+  const board = Boards.findOne(boardId);
+  if (!board) {
+    return this.ready();
+  }
+
+  if (!allowIsBoardMember(userId, board)) {
+    return this.ready();
+  }
+
+  const memberIds = board.members ? board.members.map((m) => m.userId) : [];
+
+  return Users.find(
+    { _id: { $in: memberIds } },
+    {
+      fields: {
+        username: 1,
+        'profile.name': 1,
+        'profile.initials': 1,
+        'profile.avatarUrl': 1,
+        'profile.isAdmin': 1,
+      },
+    },
+  );
+});
+
+// ============================================================================
+// Users for Admin Publication
+// ============================================================================
+
+Meteor.publish('allUsers', function (options = {}) {
+  check(options, Match.Maybe(Object));
+
+  const userId = this.userId;
+
+  if (!userId || !isAdmin(userId)) {
+    return this.ready();
+  }
+
+  const {
+    search = '',
+    limit = 50,
+    skip = 0,
+    sortField = 'createdAt',
+    sortDirection = -1,
+  } = options;
+
+  const selector = {};
+
+  if (search) {
+    selector.$or = [
+      { username: { $regex: search, $options: 'i' } },
+      { 'profile.name': { $regex: search, $options: 'i' } },
+      { 'emails.address': { $regex: search, $options: 'i' } },
+    ];
+  }
+
+  return Users.find(selector, {
+    fields: {
+      username: 1,
+      emails: 1,
+      profile: 1,
+      isAdmin: 1,
+      createdAt: 1,
+      lastLogin: 1,
+    },
+    sort: { [sortField]: sortDirection },
+    limit,
+    skip,
+  });
+});
+
+// ============================================================================
+// User Profile Publication
+// ============================================================================
+
+Meteor.publish('userProfile', function (userId) {
+  check(userId, String);
+
+  const currentUserId = this.userId;
+
+  if (!currentUserId) {
+    return this.ready();
+  }
+
+  // Admin can see any profile
+  if (isAdmin(currentUserId)) {
+    return Users.find(
+      { _id: userId },
+      {
+        fields: {
+          username: 1,
+          emails: 1,
+          profile: 1,
+          isAdmin: 1,
+          createdAt: 1,
+        },
+      },
+    );
+  }
+
+  // Regular users can see public profile info
+  return Users.find(
+    { _id: userId },
+    {
+      fields: {
+        username: 1,
+        'profile.name': 1,
+        'profile.initials': 1,
+        'profile.avatarUrl': 1,
+      },
+    },
+  );
+});
+
+// ============================================================================
+// Users for Board Selection Publication
+// ============================================================================
+
+Meteor.publish('usersForBoard', function (boardId) {
+  check(boardId, String);
+
+  const userId = this.userId;
+
+  if (!userId) {
+    return this.ready();
+  }
+
+  const board = Boards.findOne(boardId);
+  if (!board) {
+    return this.ready();
+  }
+
+  if (!allowIsBoardMember(userId, board)) {
+    return this.ready();
+  }
+
+  // Get all users in the system (for adding members)
+  // But limit to important fields
+  return Users.find(
+    {},
+    {
+      fields: {
+        username: 1,
+        'profile.name': 1,
+        'profile.initials': 1,
+        'profile.avatarUrl': 1,
+      },
+      limit: 100,
+    },
+  );
+});

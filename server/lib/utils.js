@@ -1,48 +1,173 @@
-import Boards from '/models/boards';
+// ============================================================================
+// Server Utils - Permission and utility functions
+// ============================================================================
 
-export function allowIsBoardAdmin(userId, board) {
-  return board && board.hasAdmin(userId);
-}
+import { Meteor } from 'meteor/meteor';
+import { check, Match } from 'meteor/check';
+import { Random } from 'meteor/random';
+import { Boards } from '/imports/startup/shared-models';
+
+// ============================================================================
+// Permission Helpers
+// ============================================================================
 
 export function allowIsBoardMember(userId, board) {
-  return board && board.hasMember(userId);
+  if (!userId) return false;
+  if (!board) return false;
+
+  if (board.permission === 'public') return true;
+
+  if (!board.members) return false;
+
+  return board.members.some(
+    (member) => member.userId === userId && member.isActive !== false,
+  );
 }
 
-export function allowIsAnyBoardMember(userId, boards) {
-  return boards.some(board => {
-    return board && board.hasMember(userId);
+export function allowIsBoardAdmin(userId, board) {
+  if (!userId) return false;
+  if (!board) return false;
+
+  if (!board.members) return false;
+
+  return board.members.some(
+    (member) =>
+      member.userId === userId &&
+      member.isAdmin === true &&
+      member.isActive !== false,
+  );
+}
+
+export function allowIsBoardMemberWithWriteAccess(userId, board) {
+  if (!userId) return false;
+  if (!board) return false;
+
+  if (board.permission === 'public') {
+    if (!board.members) return false;
+    return board.members.some(
+      (member) => member.userId === userId && member.isActive !== false,
+    );
+  }
+
+  if (!board.members) return false;
+
+  return board.members.some(
+    (member) =>
+      member.userId === userId &&
+      member.isActive !== false &&
+      member.isCommentOnly !== true,
+  );
+}
+
+export function allowIsBoardCommentOnly(userId, board) {
+  if (!userId) return false;
+  if (!board) return false;
+
+  if (!board.members) return false;
+
+  return board.members.some(
+    (member) =>
+      member.userId === userId &&
+      member.isActive !== false &&
+      member.isCommentOnly === true,
+  );
+}
+
+export function allowIsBoardNoComments(userId, board) {
+  if (!userId) return false;
+  if (!board) return false;
+
+  if (!board.members) return false;
+
+  return board.members.some(
+    (member) =>
+      member.userId === userId &&
+      member.isActive !== false &&
+      member.isNoComments === true,
+  );
+}
+
+export function isAdmin(userId) {
+  if (!userId) return false;
+
+  const user = Meteor.users.findOne(userId);
+  if (!user) return false;
+
+  return (
+    user.isAdmin === true || (user.profile && user.profile.isAdmin === true)
+  );
+}
+
+// ============================================================================
+// Board Access Helpers
+// ============================================================================
+
+export function getBoard(boardId) {
+  check(boardId, String);
+  return Boards.findOne(boardId);
+}
+
+export function getBoardWithPermission(boardId, userId, permission = 'read') {
+  check(boardId, String);
+  check(userId, Match.Maybe(String));
+
+  const board = Boards.findOne(boardId);
+  if (!board) return null;
+
+  if (permission === 'read') {
+    if (!allowIsBoardMember(userId, board)) {
+      throw new Meteor.Error('error-not-allowed', 'Not allowed');
+    }
+  } else if (permission === 'write') {
+    if (!allowIsBoardMemberWithWriteAccess(userId, board)) {
+      throw new Meteor.Error('error-not-allowed', 'Not allowed');
+    }
+  } else if (permission === 'admin') {
+    if (!allowIsBoardAdmin(userId, board)) {
+      throw new Meteor.Error('error-not-allowed', 'Not allowed');
+    }
+  }
+
+  return board;
+}
+
+// ============================================================================
+// Utility Functions
+// ============================================================================
+
+export function generateId() {
+  return Random.id();
+}
+
+export function normalizeSort(collection, selector, sortField = 'sort') {
+  const items = collection.find(selector, { sort: { [sortField]: 1 } }).fetch();
+
+  if (items.length <= 1) return;
+
+  let needsNormalization = false;
+  for (let i = 1; i < items.length; i++) {
+    const diff = items[i][sortField] - items[i - 1][sortField];
+    if (diff < 0.0001) {
+      needsNormalization = true;
+      break;
+    }
+  }
+
+  if (!needsNormalization) return;
+
+  items.forEach((item, index) => {
+    collection.update(item._id, {
+      $set: { [sortField]: (index + 1) * 1 },
+    });
   });
 }
 
-export function allowIsBoardMemberCommentOnly(userId, board) {
-  return board && board.hasMember(userId) && !board.hasReadOnly(userId) && !board.hasReadAssignedOnly(userId) && !board.hasNoComments(userId);
-}
-
-export function allowIsBoardMemberNoComments(userId, board) {
-  return board && board.hasMember(userId) && !board.hasNoComments(userId);
-}
-
-// Check if user has write access to board (can create/edit cards and lists)
-export function allowIsBoardMemberWithWriteAccess(userId, board) {
-  return board && board.members && board.members.some(e => e.userId === userId && e.isActive && !e.isNoComments && !e.isCommentOnly && !e.isWorker && !e.isReadOnly && !e.isReadAssignedOnly);
-}
-
-// Check if user has write access via a card's board
-export async function allowIsBoardMemberWithWriteAccessByCard(userId, card) {
-  const board = card && await Boards.findOneAsync(card.boardId);
-  return allowIsBoardMemberWithWriteAccess(userId, board);
-}
-
-export async function allowIsBoardMemberByCard(userId, card) {
-  const board = card && await Boards.findOneAsync(card.boardId);
-  return board && board.hasMember(userId);
-}
-
-// Policy: can a user update a board's 'sort' field?
-// Requirements:
-//  - user must be authenticated
-//  - update must include 'sort' field
-//  - user must be a member of the board
-export function canUpdateBoardSort(userId, board, fieldNames) {
-  return !!userId && (fieldNames || []).includes('sort') && allowIsBoardMember(userId, board);
+// ============================================================================
+// Export for use in other files
+// ============================================================================
+if (Meteor.isServer) {
+  global.allowIsBoardMember = allowIsBoardMember;
+  global.allowIsBoardAdmin = allowIsBoardAdmin;
+  global.allowIsBoardMemberWithWriteAccess = allowIsBoardMemberWithWriteAccess;
+  global.isAdmin = isAdmin;
 }

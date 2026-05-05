@@ -29,7 +29,12 @@ import '/imports/startup/shared-models';
 import '/imports/reactiveCache';
 
 // ----------------------------------------------------------------------------
-// 5. Config (shared)
+// 5. Incremental Sync Client
+// ----------------------------------------------------------------------------
+import '/imports/lib/incrementalSyncClient';
+
+// ----------------------------------------------------------------------------
+// 6. Config (shared)
 // ----------------------------------------------------------------------------
 import '/config/accounts';
 import '/config/const';
@@ -39,7 +44,7 @@ import '/config/router';
 import '/config/search-const';
 
 // ----------------------------------------------------------------------------
-// 6. Client library files
+// 7. Client library files
 // ----------------------------------------------------------------------------
 import '/client/lib/accessibility';
 import '/client/lib/attachmentMigrationManager';
@@ -74,7 +79,7 @@ import '/client/lib/uploadProgressManager';
 import '/client/lib/utils';
 
 // ----------------------------------------------------------------------------
-// 7. Client config
+// 8. Client config
 // ----------------------------------------------------------------------------
 import '/client/config/blazeHelpers';
 import '/client/config/gecko-fix';

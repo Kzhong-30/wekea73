@@ -3,9 +3,80 @@ import { TAPi18n } from '/imports/i18n';
 import { EscapeActions } from '/client/lib/escapeActions';
 import { MultiSelection } from '/client/lib/multiSelection';
 import { Utils } from '/client/lib/utils';
-require('/client/lib/jquery-ui.js')
+import { debounce } from '/imports/lib/collectionHelpers';
+require('/client/lib/jquery-ui.js');
 
 const { calculateIndex } = Utils;
+
+const BATCH_MOVE_DELAY = 150;
+const pendingCardMoves = new Map();
+
+function flushCardMoves(boardId) {
+  const moves = pendingCardMoves.get(boardId);
+  if (!moves || moves.length === 0) {
+    return;
+  }
+
+  pendingCardMoves.delete(boardId);
+
+  Meteor.call('cards.batchMove', moves, (error, result) => {
+    if (error) {
+      console.error('Batch card move failed:', error);
+      for (const move of moves) {
+        const card = ReactiveCache.getCard(move.cardId);
+        if (card && card.move) {
+          card.move(move.boardId, move.swimlaneId, move.listId, move.sort);
+        }
+      }
+    }
+  });
+}
+
+const debouncedFlushers = new Map();
+
+function getDebouncedFlusher(boardId) {
+  if (!debouncedFlushers.has(boardId)) {
+    debouncedFlushers.set(
+      boardId,
+      debounce(() => flushCardMoves(boardId), BATCH_MOVE_DELAY),
+    );
+  }
+  return debouncedFlushers.get(boardId);
+}
+
+function batchMoveCard(
+  cardId,
+  boardId,
+  listId,
+  swimlaneId,
+  sort,
+  previousState,
+) {
+  if (!pendingCardMoves.has(boardId)) {
+    pendingCardMoves.set(boardId, []);
+  }
+
+  const batch = pendingCardMoves.get(boardId);
+
+  const existingIndex = batch.findIndex((m) => m.cardId === cardId);
+  if (existingIndex >= 0) {
+    batch[existingIndex].listId = listId;
+    batch[existingIndex].swimlaneId = swimlaneId;
+    batch[existingIndex].sort = sort;
+  } else {
+    batch.push({
+      cardId,
+      boardId,
+      listId,
+      swimlaneId,
+      sort,
+      previousState: previousState || {},
+    });
+  }
+
+  const flusher = getDebouncedFlusher(boardId);
+  flusher();
+}
 
 Template.list.onCreated(function () {
   this.newCardFormIsVisible = new ReactiveVar(true);
@@ -27,9 +98,11 @@ Template.list.onCreated(function () {
 // callback, we basically solve all issues related to reactive updates. A
 // comment below provides further details.
 Template.list.onRendered(function () {
-  const boardBodyEl = this.firstNode?.parentElement?.closest?.('.board-body') ||
+  const boardBodyEl =
+    this.firstNode?.parentElement?.closest?.('.board-body') ||
     document.querySelector('.board-body');
-  const boardView = boardBodyEl && Blaze.getView(boardBodyEl, 'Template.boardBody');
+  const boardView =
+    boardBodyEl && Blaze.getView(boardBodyEl, 'Template.boardBody');
   const boardComponent = boardView?.templateInstance?.();
 
   // Initialize list resize functionality immediately
@@ -89,8 +162,9 @@ Template.list.onRendered(function () {
         Utils.boardView() === 'board-view-swimlanes' ||
         currentBoard.isTemplatesBoard()
       ) {
-        targetSwimlaneId = Blaze.getData(ui.item.parents('.swimlane').get(0))
-          ._id;
+        targetSwimlaneId = Blaze.getData(
+          ui.item.parents('.swimlane').get(0),
+        )._id;
       } else if (listData.swimlaneId) {
         targetSwimlaneId = listData.swimlaneId;
       }
@@ -105,15 +179,25 @@ Template.list.onRendered(function () {
       $cards.sortable('cancel');
 
       if (MultiSelection.isActive()) {
-        ReactiveCache.getCards(MultiSelection.getMongoSelector(), { sort: ['sort'] }).forEach((card, i) => {
+        ReactiveCache.getCards(MultiSelection.getMongoSelector(), {
+          sort: ['sort'],
+        }).forEach((card, i) => {
           const newSwimlaneId = targetSwimlaneId
             ? targetSwimlaneId
             : card.swimlaneId || defaultSwimlaneId;
-          card.move(
+          const previousState = {
+            boardId: card.boardId,
+            swimlaneId: card.swimlaneId,
+            listId: card.listId,
+            sort: card.sort,
+          };
+          batchMoveCard(
+            card._id,
             currentBoard._id,
-            newSwimlaneId,
             listId,
+            newSwimlaneId,
             sortIndex.base + i * sortIndex.increment,
+            previousState,
           );
         });
       } else {
@@ -122,7 +206,20 @@ Template.list.onRendered(function () {
         const newSwimlaneId = targetSwimlaneId
           ? targetSwimlaneId
           : card.swimlaneId || defaultSwimlaneId;
-        card.move(currentBoard._id, newSwimlaneId, listId, sortIndex.base);
+        const previousState = {
+          boardId: card.boardId,
+          swimlaneId: card.swimlaneId,
+          listId: card.listId,
+          sort: card.sort,
+        };
+        batchMoveCard(
+          card._id,
+          currentBoard._id,
+          listId,
+          newSwimlaneId,
+          sortIndex.base,
+          previousState,
+        );
       }
       if (boardComponent) boardComponent.setIsDragging(false);
     },
@@ -130,23 +227,27 @@ Template.list.onRendered(function () {
       const $boardCanvas = $('.board-canvas');
       const boardCanvas = $boardCanvas[0];
 
-      if (event.pageX < 10) { // scroll to the left
+      if (event.pageX < 10) {
+        // scroll to the left
         boardCanvas.scrollLeft -= 15;
         ui.helper[0].offsetLeft -= 15;
       }
       if (
         event.pageX > boardCanvas.offsetWidth - 10 &&
         boardCanvas.scrollLeft < $boardCanvas.data('scrollLeftMax') // don't scroll more than possible
-      ) { // scroll to the right
+      ) {
+        // scroll to the right
         boardCanvas.scrollLeft += 15;
       }
       if (
         event.pageY > boardCanvas.offsetHeight - 10 &&
         event.pageY + boardCanvas.scrollTop < $boardCanvas.data('scrollTopMax') // don't scroll more than possible
-      ) { // scroll to the bottom
+      ) {
+        // scroll to the bottom
         boardCanvas.scrollTop += 15;
       }
-      if (event.pageY < 10) { // scroll to the top
+      if (event.pageY < 10) {
+        // scroll to the top
         boardCanvas.scrollTop -= 15;
       }
     },
@@ -155,9 +256,15 @@ Template.list.onRendered(function () {
       const boardCanvas = $boardCanvas[0];
       // scrollTopMax and scrollLeftMax only available at Firefox (https://developer.mozilla.org/en-US/docs/Web/API/Element/scrollTopMax)
       // https://www.it-swarm.com.de/de/javascript/so-erhalten-sie-den-maximalen-dokument-scrolltop-wert/1069126844/
-      $boardCanvas.data('scrollTopMax', boardCanvas.scrollHeight - boardCanvas.clientTop);
+      $boardCanvas.data(
+        'scrollTopMax',
+        boardCanvas.scrollHeight - boardCanvas.clientTop,
+      );
       // https://stackoverflow.com/questions/5138373/how-do-i-get-the-max-value-of-scrollleft/5704386#5704386
-      $boardCanvas.data('scrollLeftMax', boardCanvas.scrollWidth - boardCanvas.clientWidth);
+      $boardCanvas.data(
+        'scrollLeftMax',
+        boardCanvas.scrollWidth - boardCanvas.clientWidth,
+      );
     },
   });
 
@@ -246,7 +353,10 @@ Template.list.helpers({
         const stored = localStorage.getItem('wekan-list-constraints');
         if (stored) {
           const constraints = JSON.parse(stored);
-          if (constraints[list.boardId] && constraints[list.boardId][list._id]) {
+          if (
+            constraints[list.boardId] &&
+            constraints[list.boardId][list._id]
+          ) {
             return constraints[list.boardId][list._id];
           }
         }
@@ -337,7 +447,10 @@ Template.list.onCreated(function () {
         const stored = localStorage.getItem('wekan-list-constraints');
         if (stored) {
           const constraints = JSON.parse(stored);
-          if (constraints[list.boardId] && constraints[list.boardId][list._id]) {
+          if (
+            constraints[list.boardId] &&
+            constraints[list.boardId][list._id]
+          ) {
             return constraints[list.boardId][list._id];
           }
         }
@@ -420,14 +533,21 @@ Template.list.onCreated(function () {
       const currentUser = ReactiveCache.getCurrentUser();
       if (currentUser) {
         // For logged-in users, use server method
-        Meteor.call('applyListWidthToStorage', boardId, listId, finalWidth, listConstraint, (error, result) => {
-          if (error) {
-            console.error('Error saving list width:', error);
-          } else {
-            if (process.env.DEBUG === 'true') {
+        Meteor.call(
+          'applyListWidthToStorage',
+          boardId,
+          listId,
+          finalWidth,
+          listConstraint,
+          (error, result) => {
+            if (error) {
+              console.error('Error saving list width:', error);
+            } else {
+              if (process.env.DEBUG === 'true') {
+              }
             }
-          }
-        });
+          },
+        );
       } else {
         // For non-logged-in users, save to localStorage directly
         try {
@@ -443,20 +563,30 @@ Template.list.onCreated(function () {
           localStorage.setItem('wekan-list-widths', JSON.stringify(widths));
 
           // Save list constraint
-          const storedConstraints = localStorage.getItem('wekan-list-constraints');
-          let constraints = storedConstraints ? JSON.parse(storedConstraints) : {};
+          const storedConstraints = localStorage.getItem(
+            'wekan-list-constraints',
+          );
+          let constraints = storedConstraints
+            ? JSON.parse(storedConstraints)
+            : {};
 
           if (!constraints[boardId]) {
             constraints[boardId] = {};
           }
           constraints[boardId][listId] = listConstraint;
 
-          localStorage.setItem('wekan-list-constraints', JSON.stringify(constraints));
+          localStorage.setItem(
+            'wekan-list-constraints',
+            JSON.stringify(constraints),
+          );
 
           if (process.env.DEBUG === 'true') {
           }
         } catch (e) {
-          console.warn('Error saving list width/constraint to localStorage:', e);
+          console.warn(
+            'Error saving list width/constraint to localStorage:',
+            e,
+          );
         }
       }
 
